@@ -1,0 +1,11 @@
+CARNET DE SOUVENIRS - fichiers du projet (version "carnet de voyage")
+
+1. Extrais ce zip.
+2. Copie le CONTENU du dossier "carte-souvenirs-fichiers" (proxy.ts, app, components, lib)
+   a la racine de ton projet "carte-souvenirs" (a cote de package.json).
+3. Quand Windows demande quoi faire des fichiers existants : "Remplacer les fichiers".
+4. Supprime les anciens fichiers du redesign pirate (s'ils existent), dans le terminal a la racine du projet :
+   Remove-Item lib\mapstyle.ts, lib\markers.ts, components\MapFrame.tsx, components\SeaDecor.tsx
+5. Arrete le serveur (Ctrl+C), relance "npm run dev", puis recharge la page avec Ctrl+Maj+R.
+
+Ne sont pas inclus (ils n'ont pas change) : .env.local, next.config.ts, public/maplibre/*
