@@ -29,14 +29,17 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
 
-  const isLoginPage = request.nextUrl.pathname.startsWith("/login");
+  const path = request.nextUrl.pathname;
+  const isLoginPage = path.startsWith("/login");
+  // /auth/confirm doit rester accessible sans être connecté (lien reçu par e-mail)
+  const isPublic = isLoginPage || path.startsWith("/auth/");
 
-  if (!user && !isLoginPage) {
+  if (!user && !isPublic) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.search = "";
-    if (request.nextUrl.pathname !== "/") {
-      url.searchParams.set("next", request.nextUrl.pathname);
+    if (path !== "/") {
+      url.searchParams.set("next", path);
     }
     return NextResponse.redirect(url);
   }
