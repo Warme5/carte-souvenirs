@@ -9,6 +9,17 @@ import { cleanPoints, isTripMode } from "@/lib/trips";
 
 export const instant = false;
 
+// Supabase renvoie un objet, mais ses types le décrivent parfois comme une liste
+type ProfileRef =
+  | { display_name: string }
+  | { display_name: string }[]
+  | null
+  | undefined;
+
+function nameOf(p: ProfileRef): string | undefined {
+  return Array.isArray(p) ? p[0]?.display_name : p?.display_name;
+}
+
 export default async function MapPage({
   params,
 }: {
@@ -68,7 +79,7 @@ export default async function MapPage({
     place_name: m.place_name,
     country_code: m.country_code,
     marker_color: m.marker_color,
-    author_name: m.profiles?.display_name ?? "Quelqu'un",
+    author_name: nameOf(m.profiles) ?? "Quelqu'un",
     photos: [...(m.memory_photos ?? [])]
       .sort(
         (a: { position: number }, b: { position: number }) =>
@@ -93,7 +104,7 @@ export default async function MapPage({
     .map((t) => ({
       id: t.id,
       author_id: t.author_id,
-      author_name: t.profiles?.display_name ?? "Quelqu'un",
+      author_name: nameOf(t.profiles) ?? "Quelqu'un",
       mode: t.mode,
       title: t.title,
       description: t.description,
@@ -109,7 +120,7 @@ export default async function MapPage({
   const me = members?.find((m) => m.user_id === user.id);
   const currentUser = {
     id: user.id,
-    name: me?.profiles?.display_name ?? "Moi",
+    name: nameOf(me?.profiles) ?? "Moi",
   };
 
   const { data: invitations } = isOwner
@@ -144,7 +155,7 @@ export default async function MapPage({
         <ul className="space-y-1">
           {members?.map((m) => (
             <li key={m.user_id}>
-              {m.profiles?.display_name}
+              {nameOf(m.profiles)}
               {m.role === "owner" && (
                 <span className="ml-2 text-xs text-neutral-500">propriétaire</span>
               )}
