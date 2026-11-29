@@ -54,10 +54,23 @@ export default async function MapPage({
     .eq("map_id", id)
     .order("memory_date", { ascending: false });
 
-  // URLs temporaires (1 h) pour afficher les photos privées
-  const photoPaths: string[] = (memories ?? []).flatMap((m) =>
-    (m.memory_photos ?? []).map((p: { storage_path: string }) => p.storage_path)
-  );
+  const { data: trips } = await supabase
+    .from("trips")
+    .select(
+      "id, author_id, mode, title, description, trip_date, points, profiles(display_name), trip_photos(id, storage_path, position)"
+    )
+    .eq("map_id", id)
+    .order("trip_date", { ascending: true });
+
+  // URLs temporaires (1 h) pour afficher les photos privées (souvenirs et trajets)
+  const photoPaths: string[] = [
+    ...(memories ?? []).flatMap((m) =>
+      (m.memory_photos ?? []).map((p: { storage_path: string }) => p.storage_path)
+    ),
+    ...(trips ?? []).flatMap((t) =>
+      (t.trip_photos ?? []).map((p: { storage_path: string }) => p.storage_path)
+    ),
+  ];
   const urlByPath: Record<string, string> = {};
   if (photoPaths.length > 0) {
     const { data: signed } = await supabase.storage
@@ -92,14 +105,6 @@ export default async function MapPage({
       .filter((p: { url: string }) => p.url),
   }));
 
-  const { data: trips } = await supabase
-    .from("trips")
-    .select(
-      "id, author_id, mode, title, description, trip_date, points, profiles(display_name)"
-    )
-    .eq("map_id", id)
-    .order("trip_date", { ascending: true });
-
   const tripList = (trips ?? [])
     .map((t) => ({
       id: t.id,
@@ -110,6 +115,16 @@ export default async function MapPage({
       description: t.description,
       trip_date: t.trip_date,
       points: cleanPoints(t.points),
+      photos: [...(t.trip_photos ?? [])]
+        .sort(
+          (a: { position: number }, b: { position: number }) =>
+            a.position - b.position
+        )
+        .map((p: { id: string; storage_path: string }) => ({
+          id: p.id,
+          url: urlByPath[p.storage_path],
+        }))
+        .filter((p: { url: string }) => p.url),
     }))
     .filter((t) => isTripMode(t.mode) && t.points.length >= 2);
 

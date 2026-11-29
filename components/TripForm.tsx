@@ -1,8 +1,14 @@
 "use client";
 
-import { useState } from "react";
-import { createTrip } from "@/app/actions";
-import { TRIP_MODES, type LngLat, type TripMode } from "@/lib/trips";
+import { useEffect, useRef, useState } from "react";
+import { createTrip, updateTrip } from "@/app/actions";
+import { createClient } from "@/lib/supabase/client";
+import { uploadPhotos } from "@/lib/photos";
+import { TRIP_MODES, type LngLat, type Trip, type TripMode } from "@/lib/trips";
+
+type PickedFile = { file: File; url: string };
+
+const MAX_PHOTOS = 8;
 
 const inputClass =
   "w-full rounded-md border border-kraft/40 bg-ink/60 px-3 py-2 font-hand text-xl text-paper placeholder-paper/40 outline-none focus:border-kraft [color-scheme:dark]";
@@ -11,21 +17,62 @@ export default function TripForm({
   mapId,
   points,
   mode,
+  initial,
   onModeChange,
   onUndo,
+  onClear,
   onCancel,
   onDone,
 }: {
   mapId: string;
   points: LngLat[];
   mode: TripMode;
+  initial?: Trip;
   onModeChange: (mode: TripMode) => void;
   onUndo: () => void;
+  onClear: () => void;
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const editing = !!initial;
+  const [kept, setKept] = useState<Trip["photos"]>(initial?.photos ?? []);
+  const [removedIds, setRemovedIds] = useState<string[]>([]);
+  const [files, setFiles] = useState<PickedFile[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const filesRef = useRef<PickedFile[]>([]);
+
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
+  useEffect(
+    () => () => filesRef.current.forEach((f) => URL.revokeObjectURL(f.url)),
+    []
+  );
+
+  function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
+    const picked = Array.from(e.target.files ?? []).filter((f) =>
+      f.type.startsWith("image/")
+    );
+    e.target.value = "";
+    const room = MAX_PHOTOS - kept.length;
+    setFiles((prev) =>
+      [
+        ...prev,
+        ...picked.map((file) => ({ file, url: URL.createObjectURL(file) })),
+      ].slice(0, room)
+    );
+  }
+
+  function removeNew(index: number) {
+    URL.revokeObjectURL(files[index].url);
+    setFiles(files.filter((_, i) => i !== index));
+  }
+
+  function removeKept(photo: Trip["photos"][number]) {
+    setKept(kept.filter((p) => p.id !== photo.id));
+    setRemovedIds([...removedIds, photo.id]);
+  }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -35,22 +82,55 @@ export default function TripForm({
     }
     setSaving(true);
     setError(null);
+
     const formData = new FormData(e.currentTarget);
     formData.set("points", JSON.stringify(points));
     formData.set("mode", mode);
-    const result = await createTrip(formData);
-    setSaving(false);
-    if (result.error) {
-      setError(result.error);
-      return;
+
+    let tripId: string;
+    if (editing) {
+      const result = await updateTrip(formData);
+      if (result.error) {
+        setSaving(false);
+        setError(result.error);
+        return;
+      }
+      tripId = initial!.id;
+    } else {
+      const result = await createTrip(formData);
+      if (result.error || !result.id) {
+        setSaving(false);
+        setError(result.error ?? "Erreur inconnue.");
+        return;
+      }
+      tripId = result.id;
     }
+
+    let failed = 0;
+    if (files.length > 0) {
+      failed = await uploadPhotos(
+        createClient(),
+        mapId,
+        tripId,
+        files.map((f) => f.file),
+        kept.length,
+        "trip"
+      );
+    }
+
+    setSaving(false);
     onDone();
+    if (failed > 0) {
+      window.alert(
+        `Le trajet est enregistré, mais ${failed} photo(s) n'ont pas pu être envoyées.`
+      );
+    }
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
       <div className="flex items-center justify-between">
-        <h2 className="text-3xl">Nouveau trajet</h2>
+        <h2 className="text-3xl">{editing ? "Modifier le trajet" : "Nouveau trajet"}</h2>
         <button
           type="button"
           onClick={onCancel}
@@ -62,11 +142,15 @@ export default function TripForm({
       </div>
 
       <p className="font-type text-xs text-kraft">
-        Clique sur la carte : départ, étapes éventuelles, arrivée (12 points maximum).
-        Le trait se courbe tout seul.
+        Clique sur la carte pour ajouter des points (12 maximum). Glisse un point pour le
+        déplacer. Le trait se courbe tout seul.
       </p>
 
       <input type="hidden" name="map_id" value={mapId} />
+      <input type="hidden" name="trip_id" value={initial?.id ?? ""} />
+      {removedIds.map((id) => (
+        <input key={id} type="hidden" name="removed_photo_ids" value={id} />
+      ))}
 
       <div className="grid grid-cols-5 gap-1">
         {(Object.entries(TRIP_MODES) as [TripMode, (typeof TRIP_MODES)[TripMode]][]).map(
@@ -92,12 +176,14 @@ export default function TripForm({
         name="title"
         required
         maxLength={200}
+        defaultValue={initial?.title ?? ""}
         placeholder="Titre (ex. Paris → Lisbonne)"
         className={inputClass}
       />
       <textarea
         name="description"
         rows={3}
+        defaultValue={initial?.description ?? ""}
         placeholder="Un mot sur ce voyage…"
         className={inputClass}
       />
@@ -105,23 +191,76 @@ export default function TripForm({
         type="date"
         name="trip_date"
         required
-        defaultValue={new Date().toLocaleDateString("sv-SE")}
+        defaultValue={initial?.trip_date ?? new Date().toLocaleDateString("sv-SE")}
         className={inputClass}
       />
+
+      <div className="space-y-2">
+        <label className="flex cursor-pointer items-center justify-center gap-2 rounded-md border border-dashed border-kraft/60 px-3 py-3 font-type text-xs uppercase tracking-widest text-kraft hover:border-kraft hover:text-paper">
+          📷 Ajouter des photos ({kept.length + files.length}/{MAX_PHOTOS})
+          <input
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={handleFiles}
+            className="sr-only"
+          />
+        </label>
+        {(kept.length > 0 || files.length > 0) && (
+          <div className="grid grid-cols-4 gap-2">
+            {kept.map((p) => (
+              <div key={p.id} className="relative bg-[#fffdf6] p-1 pb-2 shadow">
+                <img src={p.url} alt="" className="aspect-square w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => removeKept(p)}
+                  aria-label="Retirer la photo"
+                  className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-stamp text-xs text-paper"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            {files.map((f, i) => (
+              <div key={f.url} className="relative bg-[#fffdf6] p-1 pb-2 shadow">
+                <img src={f.url} alt="" className="aspect-square w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => removeNew(i)}
+                  aria-label="Retirer la photo"
+                  className="absolute -right-1 -top-1 flex h-5 w-5 items-center justify-center rounded-full bg-stamp text-xs text-paper"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="flex items-center justify-between font-type text-xs text-kraft">
         <span>
           {points.length} point{points.length > 1 ? "s" : ""} placé
           {points.length > 1 ? "s" : ""}
         </span>
-        <button
-          type="button"
-          onClick={onUndo}
-          disabled={points.length === 0}
-          className="uppercase tracking-widest underline disabled:opacity-40"
-        >
-          ↶ Annuler le dernier
-        </button>
+        <span className="flex gap-3">
+          <button
+            type="button"
+            onClick={onUndo}
+            disabled={points.length === 0}
+            className="uppercase tracking-widest underline disabled:opacity-40"
+          >
+            ↶ Annuler le dernier
+          </button>
+          <button
+            type="button"
+            onClick={onClear}
+            disabled={points.length === 0}
+            className="uppercase tracking-widest underline disabled:opacity-40"
+          >
+            Tout effacer
+          </button>
+        </span>
       </div>
 
       {error && <p className="font-type text-sm text-[#e8806a]">{error}</p>}
@@ -131,7 +270,11 @@ export default function TripForm({
         disabled={saving || points.length < 2}
         className="w-full rounded-md bg-stamp py-2 font-type text-sm uppercase tracking-widest text-paper disabled:opacity-50"
       >
-        {saving ? "Enregistrement…" : "Coller dans le carnet"}
+        {saving
+          ? "Enregistrement…"
+          : editing
+            ? "Enregistrer les changements"
+            : "Coller dans le carnet"}
       </button>
     </form>
   );

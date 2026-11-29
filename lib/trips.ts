@@ -21,6 +21,7 @@ export type Trip = {
   description: string | null;
   trip_date: string;
   points: LngLat[];
+  photos: { id: string; url: string }[];
 };
 
 export function isTripMode(value: unknown): value is TripMode {

@@ -133,6 +133,7 @@ export default function MemoryMap({
   const [playing, setPlaying] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const [editingTripId, setEditingTripId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<{ lat: number; lng: number } | null>(null);
   const [lightbox, setLightbox] = useState<string | null>(null);
@@ -163,6 +164,7 @@ export default function MemoryMap({
         date: t.trip_date,
         title: t.title,
         emoji: TRIP_MODES[t.mode].emoji,
+        thumb: t.photos[0]?.url,
       })),
     ];
     return list.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
@@ -176,10 +178,10 @@ export default function MemoryMap({
     () => (visibleKeys ? memories.filter((m) => visibleKeys.has(`m:${m.id}`)) : memories),
     [memories, visibleKeys]
   );
-  const visibleTrips = useMemo(
-    () => (visibleKeys ? trips.filter((t) => visibleKeys.has(`t:${t.id}`)) : trips),
-    [trips, visibleKeys]
-  );
+  const visibleTrips = useMemo(() => {
+    const base = visibleKeys ? trips.filter((t) => visibleKeys.has(`t:${t.id}`)) : trips;
+    return editingTripId ? base.filter((t) => t.id !== editingTripId) : base;
+  }, [trips, visibleKeys, editingTripId]);
 
   useEffect(() => {
     toolRef.current = tool;
@@ -478,16 +480,34 @@ export default function MemoryMap({
           geometry: { type: "LineString", coordinates: smoothPath(tripPoints) },
         });
       }
-      tripPoints.forEach((p) =>
-        features.push({
-          type: "Feature",
-          properties: { color },
-          geometry: { type: "Point", coordinates: p },
-        })
-      );
     }
     src?.setData(fc(features));
   }, [mapReady, tool, tripPoints, tripMode]);
+
+  // 6 bis. Points du tracé : repères numérotés que l'on peut glisser
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || tool !== "trip") return;
+
+    const markers = tripPoints.map((p, i) => {
+      const el = document.createElement("div");
+      el.className =
+        "flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-ink font-type text-[11px] text-white shadow-lg";
+      el.textContent = String(i + 1);
+      el.addEventListener("click", (ev) => ev.stopPropagation());
+      const marker = new maplibregl.Marker({ element: el, draggable: true })
+        .setLngLat(p)
+        .addTo(map);
+      marker.on("dragend", () => {
+        const { lng, lat } = marker.getLngLat();
+        setTripPoints((prev) =>
+          prev.map((q, j) => (j === i ? [round5(lng), round5(lat)] : q))
+        );
+      });
+      return marker;
+    });
+    return () => markers.forEach((m) => m.remove());
+  }, [tool, tripPoints]);
 
   // 7. Animation des véhicules le long de leur trajet
   useEffect(() => {
@@ -605,6 +625,7 @@ export default function MemoryMap({
           refreshSoon
         )
         .on("postgres_changes", { event: "DELETE", schema: "public", table: "trips" }, refreshSoon)
+        .on("postgres_changes", { event: "*", schema: "public", table: "trip_photos" }, refreshSoon)
         .subscribe();
     })();
 
@@ -667,8 +688,20 @@ export default function MemoryMap({
     }
   }
 
+  function startEditTrip(trip: Trip) {
+    setTool("trip");
+    setTripPoints(trip.points);
+    setTripMode(trip.mode);
+    setEditingTripId(trip.id);
+    setDraft(null);
+    setSelectedId(null);
+    setSelectedTripId(null);
+    setEditingId(null);
+  }
+
   function switchTool(next: "memory" | "trip") {
     setTool(next);
+    setEditingTripId(null);
     setTripPoints([]);
     setDraft(null);
     setSelectedId(null);
@@ -828,11 +861,14 @@ export default function MemoryMap({
         {tool === "trip" && (
           <div className={panelClass}>
             <TripForm
+              key={editingTripId ?? "new"}
               mapId={mapId}
               points={tripPoints}
               mode={tripMode}
+              initial={trips.find((t) => t.id === editingTripId)}
               onModeChange={setTripMode}
               onUndo={() => setTripPoints((p) => p.slice(0, -1))}
+              onClear={() => setTripPoints([])}
               onCancel={() => switchTool("memory")}
               onDone={() => {
                 switchTool("memory");
@@ -883,20 +919,50 @@ export default function MemoryMap({
                 })}
               </span>
               <p className="font-type text-xs text-paper/60">Ajouté par {selectedTrip.author_name}</p>
+              {selectedTrip.photos.length > 0 && (
+                <div className="grid grid-cols-2 gap-3 pt-1">
+                  {selectedTrip.photos.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setLightbox(p.url)}
+                      className="bg-[#fffdf6] p-1.5 pb-5 shadow-lg transition hover:-translate-y-0.5 odd:-rotate-2 even:rotate-2"
+                    >
+                      <img
+                        src={p.url}
+                        alt=""
+                        loading="lazy"
+                        className="aspect-square w-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
               {selectedTrip.description && (
                 <p className="whitespace-pre-wrap pt-1 font-hand text-2xl leading-snug text-paper/90">
                   {selectedTrip.description}
                 </p>
               )}
               {(selectedTrip.author_id === currentUser.id || isOwner) && (
-                <button
-                  type="button"
-                  onClick={() => handleDeleteTrip(selectedTrip)}
-                  disabled={deleting}
-                  className="mt-2 w-full rounded-md border border-stamp/70 py-2 font-type text-xs uppercase tracking-widest text-[#e8806a] hover:bg-stamp hover:text-paper disabled:opacity-50"
-                >
-                  {deleting ? "Suppression…" : "🗑 Arracher"}
-                </button>
+                <div className="flex gap-2 pt-2">
+                  {selectedTrip.author_id === currentUser.id && (
+                    <button
+                      type="button"
+                      onClick={() => startEditTrip(selectedTrip)}
+                      className="flex-1 rounded-md border border-kraft/70 py-2 font-type text-xs uppercase tracking-widest text-kraft hover:bg-kraft hover:text-leather"
+                    >
+                      ✏️ Modifier
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteTrip(selectedTrip)}
+                    disabled={deleting}
+                    className="flex-1 rounded-md border border-stamp/70 py-2 font-type text-xs uppercase tracking-widest text-[#e8806a] hover:bg-stamp hover:text-paper disabled:opacity-50"
+                  >
+                    {deleting ? "Suppression…" : "🗑 Arracher"}
+                  </button>
+                </div>
               )}
             </div>
           </div>

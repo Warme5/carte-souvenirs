@@ -200,10 +200,8 @@ export async function deleteMemory(
   return {};
 }
 
-export async function createTrip(
-  formData: FormData
-): Promise<{ error?: string }> {
-  const mapId = String(formData.get("map_id") ?? "");
+// Lit et vérifie les champs communs à la création et à la modification d'un trajet
+function readTripFields(formData: FormData) {
   const mode = String(formData.get("mode") ?? "");
   const title = String(formData.get("title") ?? "").trim();
   const description = String(formData.get("description") ?? "").trim();
@@ -213,16 +211,26 @@ export async function createTrip(
   try {
     parsed = JSON.parse(String(formData.get("points") ?? "[]"));
   } catch {
-    return { error: "Tracé invalide." };
+    return { error: "Tracé invalide." } as const;
   }
   const points = cleanPoints(parsed);
 
-  if (!mapId || !title || !tripDate || !isTripMode(mode)) {
-    return { error: "Certains champs sont manquants ou invalides." };
+  if (!title || !tripDate || !isTripMode(mode)) {
+    return { error: "Certains champs sont manquants ou invalides." } as const;
   }
   if (!Array.isArray(parsed) || points.length < 2 || points.length !== parsed.length) {
-    return { error: "Le tracé doit contenir entre 2 et 12 points valides." };
+    return { error: "Le tracé doit contenir entre 2 et 12 points valides." } as const;
   }
+  return { mode, title, description, tripDate, points } as const;
+}
+
+export async function createTrip(
+  formData: FormData
+): Promise<{ error?: string; id?: string }> {
+  const mapId = String(formData.get("map_id") ?? "");
+  const fields = readTripFields(formData);
+  if ("error" in fields) return { error: fields.error };
+  if (!mapId) return { error: "Carte introuvable." };
 
   const supabase = await createClient();
   const {
@@ -230,17 +238,75 @@ export async function createTrip(
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const { error } = await supabase.from("trips").insert({
-    map_id: mapId,
-    author_id: user.id,
-    mode,
-    title,
-    description: description || null,
-    trip_date: tripDate,
-    points,
-  });
+  const { data, error } = await supabase
+    .from("trips")
+    .insert({
+      map_id: mapId,
+      author_id: user.id,
+      mode: fields.mode,
+      title: fields.title,
+      description: fields.description || null,
+      trip_date: fields.tripDate,
+      points: fields.points,
+    })
+    .select("id")
+    .single();
 
   if (error) return { error: error.message };
+  return { id: data.id };
+}
+
+export async function updateTrip(
+  formData: FormData
+): Promise<{ error?: string }> {
+  const tripId = String(formData.get("trip_id") ?? "");
+  const removedIds = formData.getAll("removed_photo_ids").map(String);
+  const fields = readTripFields(formData);
+  if ("error" in fields) return { error: fields.error };
+  if (!tripId) return { error: "Trajet introuvable." };
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+
+  const { data: updated, error } = await supabase
+    .from("trips")
+    .update({
+      mode: fields.mode,
+      title: fields.title,
+      description: fields.description || null,
+      trip_date: fields.tripDate,
+      points: fields.points,
+    })
+    .eq("id", tripId)
+    .select("id");
+
+  if (error) return { error: error.message };
+  if (!updated || updated.length === 0) {
+    return { error: "Tu ne peux modifier que tes propres trajets." };
+  }
+
+  if (removedIds.length > 0) {
+    const { data: rows } = await supabase
+      .from("trip_photos")
+      .select("id, storage_path")
+      .eq("trip_id", tripId)
+      .in("id", removedIds);
+
+    if (rows && rows.length > 0) {
+      await supabase
+        .from("trip_photos")
+        .delete()
+        .eq("trip_id", tripId)
+        .in("id", rows.map((r: { id: string }) => r.id));
+      await supabase.storage
+        .from("memories")
+        .remove(rows.map((r: { storage_path: string }) => r.storage_path));
+    }
+  }
+
   return {};
 }
 
@@ -251,6 +317,12 @@ export async function deleteTrip(tripId: string): Promise<{ error?: string }> {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
+  // On note les fichiers avant de supprimer le trajet
+  const { data: photos } = await supabase
+    .from("trip_photos")
+    .select("storage_path")
+    .eq("trip_id", tripId);
+
   const { data: deleted, error } = await supabase
     .from("trips")
     .delete()
@@ -260,6 +332,13 @@ export async function deleteTrip(tripId: string): Promise<{ error?: string }> {
   if (error) return { error: error.message };
   if (!deleted || deleted.length === 0) {
     return { error: "Tu n'as pas le droit de supprimer ce trajet." };
+  }
+
+  const paths = (photos ?? []).map(
+    (p: { storage_path: string }) => p.storage_path
+  );
+  if (paths.length > 0) {
+    await supabase.storage.from("memories").remove(paths);
   }
   return {};
 }
