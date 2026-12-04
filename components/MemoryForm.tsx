@@ -210,13 +210,23 @@ export default function MemoryForm({
           <p className="font-type text-xs text-kraft">🌍 {countryName(country)}</p>
         )}
       </div>
-      <input
-        type="date"
-        name="memory_date"
-        required
-        defaultValue={initial?.memory_date ?? new Date().toLocaleDateString("sv-SE")}
-        className={inputClass}
-      />
+      <div className="grid grid-cols-[3fr_2fr] gap-2">
+        <input
+          type="date"
+          name="memory_date"
+          required
+          defaultValue={initial?.memory_date ?? new Date().toLocaleDateString("sv-SE")}
+          className={inputClass}
+        />
+        <input
+          type="time"
+          name="memory_time"
+          aria-label="Heure (facultative)"
+          title="Heure (facultative) : sert à ordonner les souvenirs d'une même journée"
+          defaultValue={initial ? (initial.memory_time ?? "") : new Date().toTimeString().slice(0, 5)}
+          className={inputClass}
+        />
+      </div>
 
       <div className="space-y-2">
         <label className="flex cursor-pointer items-center justify-center gap-2 rounded-md border border-dashed border-kraft/60 px-3 py-3 font-type text-xs uppercase tracking-widest text-kraft hover:border-kraft hover:text-paper">

@@ -6,6 +6,7 @@ export type Memory = {
   title: string;
   description: string | null;
   memory_date: string;
+  memory_time: string | null;
   lat: number;
   lng: number;
   place_name: string | null;

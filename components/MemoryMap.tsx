@@ -15,6 +15,9 @@ import CompassRose from "@/components/CompassRose";
 import MapOpening from "@/components/MapOpening";
 import Sky from "@/components/Sky";
 import Birds from "@/components/Birds";
+import MapSearch from "@/components/MapSearch";
+import type { PlaceResult } from "@/components/MapSearch";
+import { distanceKm, zoomForDistance } from "@/lib/geo";
 import { createVehicle } from "@/lib/vehicle";
 import { TRIP_MODES, buildTrack, pointAt, smoothPath } from "@/lib/trips";
 import type { LngLat, Track, Trip, TripMode } from "@/lib/trips";
@@ -123,6 +126,8 @@ export default function MemoryMap({
   const lastSentRef = useRef(0);
   const toolRef = useRef<"memory" | "trip">("memory");
   const selectItemRef = useRef<(i: number) => void>(() => {});
+  const playFromRef = useRef(0);
+  const searchMarkerRef = useRef<maplibregl.Marker | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
   const [bearing, setBearing] = useState(0);
@@ -154,6 +159,7 @@ export default function MemoryMap({
         kind: "memory" as const,
         id: m.id,
         date: m.memory_date,
+        time: m.memory_time ?? undefined,
         title: m.title,
         thumb: m.photos[0]?.url,
       })),
@@ -167,7 +173,8 @@ export default function MemoryMap({
         thumb: t.photos[0]?.url,
       })),
     ];
-    return list.sort((a, b) => a.date.localeCompare(b.date) || a.key.localeCompare(b.key));
+    const at = (i: TimelineItem) => `${i.date}T${i.time ?? "00:00"}`;
+    return list.sort((a, b) => at(a).localeCompare(at(b)) || a.key.localeCompare(b.key));
   }, [memories, trips]);
 
   const visibleKeys = useMemo(
@@ -295,6 +302,8 @@ export default function MemoryMap({
     if (!map) return;
 
     const onClick = (e: maplibregl.MapMouseEvent) => {
+      searchMarkerRef.current?.remove();
+      searchMarkerRef.current = null;
       if (tool === "trip") {
         setTripPoints((p) =>
           p.length >= 12 ? p : [...p, [round5(e.lngLat.lng), round5(e.lngLat.lat)]]
@@ -649,8 +658,8 @@ export default function MemoryMap({
   });
   useEffect(() => {
     if (!playing) return;
-    let i = 0;
-    selectItemRef.current(0);
+    let i = playFromRef.current;
+    selectItemRef.current(i);
     const timer = setInterval(() => {
       i += 1;
       if (i >= items.length) {
@@ -662,6 +671,68 @@ export default function MemoryMap({
     }, 3500);
     return () => clearInterval(timer);
   }, [playing, items.length]);
+
+  // Point de repère d'un élément de la frise (souvenir, ou arrivée d'un trajet)
+  function pointOf(it: TimelineItem): [number, number] | null {
+    if (it.kind === "memory") {
+      const m = memories.find((x) => x.id === it.id);
+      return m ? [m.lng, m.lat] : null;
+    }
+    const t = trips.find((x) => x.id === it.id);
+    return t ? t.points[t.points.length - 1] : null;
+  }
+
+  // Recherche : aller voir un souvenir du carnet
+  function focusMemory(id: string) {
+    const map = mapRef.current;
+    const m = memories.find((x) => x.id === id);
+    if (!m) return;
+    setTool("memory");
+    setDraft(null);
+    setEditingId(null);
+    setSelectedTripId(null);
+    setSelectedId(m.id);
+    map?.flyTo({ center: [m.lng, m.lat], zoom: Math.max(map.getZoom(), 12), duration: 2000 });
+  }
+
+  // Recherche : aller voir un lieu du monde, avec un repère sur lequel cliquer
+  function focusPlace(p: PlaceResult) {
+    const map = mapRef.current;
+    if (!map) return;
+    searchMarkerRef.current?.remove();
+
+    const el = createPinElement("#3a2e28", true);
+    el.title = `${p.label}\nClique pour ${toolRef.current === "trip" ? "ajouter un point du trajet" : "ajouter un souvenir ici"}`;
+    const marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
+      .setLngLat([p.lng, p.lat])
+      .addTo(map);
+    el.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      marker.remove();
+      searchMarkerRef.current = null;
+      if (toolRef.current === "trip") {
+        setTripPoints((pts) => (pts.length >= 12 ? pts : [...pts, [round5(p.lng), round5(p.lat)]]));
+        return;
+      }
+      setSelectedId(null);
+      setSelectedTripId(null);
+      setEditingId(null);
+      setDraft({ lat: p.lat, lng: p.lng });
+    });
+    searchMarkerRef.current = marker;
+
+    if (p.bbox) {
+      map.fitBounds(
+        [
+          [p.bbox[0], p.bbox[1]],
+          [p.bbox[2], p.bbox[3]],
+        ],
+        { padding: 70, maxZoom: 16, duration: 2000 }
+      );
+    } else {
+      map.flyTo({ center: [p.lng, p.lat], zoom: 14, duration: 2000 });
+    }
+  }
 
   function selectItem(index: number) {
     const map = mapRef.current;
@@ -676,7 +747,15 @@ export default function MemoryMap({
       if (!m) return;
       setSelectedTripId(null);
       setSelectedId(m.id);
-      map?.flyTo({ center: [m.lng, m.lat], zoom: Math.max(map.getZoom(), 4) });
+      // Deux souvenirs consécutifs très proches : on zoome presque au maximum
+      const prev = index > 0 ? pointOf(items[index - 1]) : null;
+      const km = prev ? distanceKm(prev, [m.lng, m.lat]) : null;
+      map?.flyTo({
+        center: [m.lng, m.lat],
+        zoom: km === null ? 6 : zoomForDistance(km),
+        duration: km !== null && km < 1.5 ? 2200 : 3000,
+        essential: true,
+      });
     } else {
       const t = trips.find((x) => x.id === it.id);
       if (!t) return;
@@ -796,7 +875,11 @@ export default function MemoryMap({
           setPlaying(false);
           setCursor(null);
         }}
-        onTogglePlay={() => setPlaying((p) => !p)}
+        onPlay={(from) => {
+          playFromRef.current = from;
+          setPlaying(true);
+        }}
+        onPause={() => setPlaying(false)}
       />
 
       <div
@@ -816,6 +899,11 @@ export default function MemoryMap({
         <Birds kind="night" />
         <Sky mapRef={mapRef} frameRef={frameRef} mapReady={mapReady} />
         <MapOpening title={title} />
+
+        {/* Recherche */}
+        <div className="absolute left-[12.5rem] right-14 top-3 z-20 sm:left-1/2 sm:right-auto sm:w-96 sm:-translate-x-1/2">
+          <MapSearch memories={memories} onPickMemory={focusMemory} onPickPlace={focusPlace} />
+        </div>
 
         {/* Tampon : compteur */}
         <div className="absolute left-3 top-3 z-10 -rotate-3 border-2 border-stamp bg-paper/85 px-3 py-1 font-type text-xs uppercase tracking-widest text-stamp">
@@ -1003,6 +1091,7 @@ export default function MemoryMap({
                     month: "long",
                     year: "numeric",
                   })}
+                  {selected.memory_time && ` · ${selected.memory_time}`}
                 </span>
                 {selected.place_name && (
                   <p className="font-type text-xs text-kraft">📍 {selected.place_name}</p>

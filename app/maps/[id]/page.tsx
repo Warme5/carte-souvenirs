@@ -6,6 +6,7 @@ import { createInvitation } from "@/app/actions";
 import CopyInviteLink from "@/components/CopyInviteLink";
 import MemoryMap from "@/components/MemoryMap";
 import { cleanPoints, isTripMode } from "@/lib/trips";
+import { signGetUrls } from "@/lib/storage";
 
 export const instant = false;
 
@@ -49,7 +50,7 @@ export default async function MapPage({
   const { data: memories } = await supabase
     .from("memories")
     .select(
-      "id, author_id, title, description, memory_date, lat, lng, place_name, country_code, marker_color, profiles(display_name), memory_photos(id, storage_path, position)"
+      "id, author_id, title, description, memory_date, memory_time, lat, lng, place_name, country_code, marker_color, profiles(display_name), memory_photos(id, storage_path, position)"
     )
     .eq("map_id", id)
     .order("memory_date", { ascending: false });
@@ -71,15 +72,8 @@ export default async function MapPage({
       (t.trip_photos ?? []).map((p: { storage_path: string }) => p.storage_path)
     ),
   ];
-  const urlByPath: Record<string, string> = {};
-  if (photoPaths.length > 0) {
-    const { data: signed } = await supabase.storage
-      .from("memories")
-      .createSignedUrls(photoPaths, 3600);
-    for (const s of signed ?? []) {
-      if (s.path && s.signedUrl) urlByPath[s.path] = s.signedUrl;
-    }
-  }
+  // Seules les photos rangées sous l'identifiant de CETTE carte sont signées
+  const urlByPath = await signGetUrls(photoPaths.filter((p) => p.startsWith(`${id}/`)));
 
   const memoryList = (memories ?? []).map((m) => ({
     id: m.id,
@@ -87,6 +81,7 @@ export default async function MapPage({
     title: m.title,
     description: m.description,
     memory_date: m.memory_date,
+    memory_time: m.memory_time ? String(m.memory_time).slice(0, 5) : null,
     lat: m.lat,
     lng: m.lng,
     place_name: m.place_name,
@@ -154,6 +149,12 @@ export default async function MapPage({
           ← Mes cartes
         </Link>
         <h1 className="text-5xl">{map.name}</h1>
+        <Link
+          href={`/maps/${id}/journal`}
+          className="inline-block border-2 border-ink/70 bg-paper px-3 py-1 font-type text-xs uppercase tracking-widest text-ink shadow hover:bg-ink hover:text-paper"
+        >
+          📖 Mode journal
+        </Link>
       </header>
 
       <MemoryMap

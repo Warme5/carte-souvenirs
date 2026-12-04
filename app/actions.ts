@@ -4,6 +4,13 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { cleanPoints, isTripMode } from "@/lib/trips";
+import { deleteKeys } from "@/lib/storage";
+
+// Heure facultative du souvenir (HH:MM) : distingue deux souvenirs d'une même journée
+function readTime(formData: FormData): string | null {
+  const raw = String(formData.get("memory_time") ?? "");
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(raw) ? raw : null;
+}
 
 export async function createMap(formData: FormData) {
   const name = String(formData.get("name") ?? "").trim();
@@ -86,6 +93,7 @@ export async function createMemory(
       description: description || null,
       place_name: placeName || null,
       memory_date: memoryDate,
+      memory_time: readTime(formData),
       lat,
       lng,
       marker_color: markerColor,
@@ -131,6 +139,7 @@ export async function updateMemory(
       description: description || null,
       place_name: placeName || null,
       memory_date: memoryDate,
+      memory_time: readTime(formData),
       marker_color: markerColor,
       country_code: countryCode,
     })
@@ -155,9 +164,7 @@ export async function updateMemory(
         .delete()
         .eq("memory_id", memoryId)
         .in("id", rows.map((r: { id: string }) => r.id));
-      await supabase.storage
-        .from("memories")
-        .remove(rows.map((r: { storage_path: string }) => r.storage_path));
+      await deleteKeys(rows.map((r: { storage_path: string }) => r.storage_path));
     }
   }
 
@@ -194,7 +201,7 @@ export async function deleteMemory(
     (p: { storage_path: string }) => p.storage_path
   );
   if (paths.length > 0) {
-    await supabase.storage.from("memories").remove(paths);
+    await deleteKeys(paths);
   }
 
   return {};
@@ -301,9 +308,7 @@ export async function updateTrip(
         .delete()
         .eq("trip_id", tripId)
         .in("id", rows.map((r: { id: string }) => r.id));
-      await supabase.storage
-        .from("memories")
-        .remove(rows.map((r: { storage_path: string }) => r.storage_path));
+      await deleteKeys(rows.map((r: { storage_path: string }) => r.storage_path));
     }
   }
 
@@ -338,7 +343,7 @@ export async function deleteTrip(tripId: string): Promise<{ error?: string }> {
     (p: { storage_path: string }) => p.storage_path
   );
   if (paths.length > 0) {
-    await supabase.storage.from("memories").remove(paths);
+    await deleteKeys(paths);
   }
   return {};
 }

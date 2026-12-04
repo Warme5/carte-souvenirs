@@ -7,6 +7,7 @@ export type TimelineItem = {
   kind: "memory" | "trip";
   id: string;
   date: string;
+  time?: string;
   title: string;
   thumb?: string;
   emoji?: string;
@@ -26,14 +27,16 @@ export default function Timeline({
   playing,
   onSelect,
   onShowAll,
-  onTogglePlay,
+  onPlay,
+  onPause,
 }: {
   items: TimelineItem[];
   cursor: number | null;
   playing: boolean;
   onSelect: (index: number) => void;
   onShowAll: () => void;
-  onTogglePlay: () => void;
+  onPlay: (from: number) => void;
+  onPause: () => void;
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -54,16 +57,33 @@ export default function Timeline({
     );
   }
 
+  const hasStart = cursor !== null;
+
   return (
     <div className="flex items-stretch gap-3 rounded-md border-2 border-ink/20 bg-paper/90 p-2 shadow">
       <div className="flex flex-none flex-col justify-center gap-1">
         <button
           type="button"
-          onClick={onTogglePlay}
+          onClick={() => (playing ? onPause() : onPlay(cursor ?? 0))}
+          title={
+            hasStart
+              ? "Rejouer à partir du souvenir sélectionné"
+              : "Rejouer depuis le début (clique d'abord un souvenir pour choisir le départ)"
+          }
           className="border-2 border-stamp bg-stamp px-2 py-1 font-type text-[10px] uppercase tracking-widest text-paper"
         >
-          {playing ? "⏸ Pause" : "▶ Rejouer"}
+          {playing ? "⏸ Pause" : hasStart ? "▶ Depuis ici" : "▶ Rejouer"}
         </button>
+        {hasStart && !playing && (
+          <button
+            type="button"
+            onClick={() => onPlay(0)}
+            title="Rejouer depuis le tout début"
+            className="border-2 border-stamp px-2 py-1 font-type text-[10px] uppercase tracking-widest text-stamp"
+          >
+            ⏮ Début
+          </button>
+        )}
         <button
           type="button"
           onClick={onShowAll}
@@ -75,7 +95,7 @@ export default function Timeline({
 
       <div className="min-w-0 flex-1 overflow-x-auto">
         <div className="relative flex w-max gap-2 pb-1">
-          <div className="absolute left-0 right-0 top-10 border-t-2 border-dashed border-ink/30" />
+          <div className="absolute left-0 right-0 top-14 border-t-2 border-dashed border-ink/30" />
           {items.map((it, i) => {
             const dim = cursor !== null && i > cursor;
             const active = cursor === i;
@@ -91,8 +111,9 @@ export default function Timeline({
                   dim ? "opacity-35" : ""
                 }`}
               >
-                <span className="font-type text-[10px] uppercase tracking-wider text-ink/70">
+                <span className="flex h-8 flex-col items-center justify-center font-type text-[10px] uppercase leading-tight tracking-wider text-ink/70">
                   {formatDate(it.date)}
+                  {it.time && <span className="text-stamp">{it.time}</span>}
                 </span>
                 <span
                   className={`relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 bg-paper text-lg ${

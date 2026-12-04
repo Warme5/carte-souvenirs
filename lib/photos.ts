@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { compressImage } from "@/lib/image";
 
-// Envoie les photos dans le stockage et les rattache à un souvenir ou à un trajet.
+// Compresse chaque photo, l'envoie au serveur (qui la range sur Oracle Cloud), puis
+// enregistre son chemin dans la base pour la rattacher à un souvenir ou à un trajet.
 // Renvoie le nombre de photos qui ont échoué.
 export async function uploadPhotos(
   supabase: SupabaseClient,
@@ -21,12 +22,17 @@ export async function uploadPhotos(
   for (let i = 0; i < files.length; i++) {
     try {
       const blob = await compressImage(files[i]);
-      const path = `${mapId}/${folder}/${crypto.randomUUID()}.jpg`;
-      const { error } = await supabase.storage
-        .from("memories")
-        .upload(path, blob, { contentType: "image/jpeg" });
-      if (error) throw error;
-      rows.push({ [column]: ownerId, storage_path: path, position: startPosition + i });
+
+      const body = new FormData();
+      body.append("map_id", mapId);
+      body.append("folder", folder);
+      body.append("file", blob, "photo.jpg");
+
+      const res = await fetch("/api/photos", { method: "POST", body });
+      if (!res.ok) throw new Error(`Envoi refusé (${res.status})`);
+      const { key } = (await res.json()) as { key: string };
+
+      rows.push({ [column]: ownerId, storage_path: key, position: startPosition + i });
     } catch {
       failed++;
     }
