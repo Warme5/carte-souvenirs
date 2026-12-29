@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { createTrip, updateTrip } from "@/app/actions";
 import { createClient } from "@/lib/supabase/client";
 import { uploadPhotos } from "@/lib/photos";
+import { MEDIA_ACCEPT, isSupportedMedia, isVideo } from "@/lib/image";
 import { TRIP_MODES, type LngLat, type Trip, type TripMode } from "@/lib/trips";
 
 type PickedFile = { file: File; url: string };
 
-const MAX_PHOTOS = 8;
+const MAX_PHOTOS = 16;
 
 const inputClass =
   "w-full rounded-md border border-kraft/40 bg-ink/60 px-3 py-2 font-hand text-xl text-paper placeholder-paper/40 outline-none focus:border-kraft [color-scheme:dark]";
@@ -40,6 +41,7 @@ export default function TripForm({
   const [files, setFiles] = useState<PickedFile[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const filesRef = useRef<PickedFile[]>([]);
 
   useEffect(() => {
@@ -51,17 +53,27 @@ export default function TripForm({
   );
 
   function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
-    const picked = Array.from(e.target.files ?? []).filter((f) =>
-      f.type.startsWith("image/")
-    );
+    const all = Array.from(e.target.files ?? []);
     e.target.value = "";
-    const room = MAX_PHOTOS - kept.length;
-    setFiles((prev) =>
-      [
-        ...prev,
-        ...picked.map((file) => ({ file, url: URL.createObjectURL(file) })),
-      ].slice(0, room)
-    );
+
+    // On accepte aussi les Live Photos, les vidéos et les formats HEIC (type parfois vide)
+    const accepted = all.filter(isSupportedMedia);
+    const room = Math.max(0, MAX_PHOTOS - kept.length - files.length);
+    const added = accepted.slice(0, room);
+
+    const notes: string[] = [];
+    if (all.length > accepted.length) {
+      notes.push(`${all.length - accepted.length} fichier(s) ignoré(s) : format non pris en charge.`);
+    }
+    if (accepted.length > added.length) {
+      notes.push(`Limite de ${MAX_PHOTOS} photos atteinte : ${accepted.length - added.length} fichier(s) non ajouté(s).`);
+    }
+    setNotice(notes.length > 0 ? notes.join(" ") : null);
+
+    setFiles((prev) => [
+      ...prev,
+      ...added.map((file) => ({ file, url: URL.createObjectURL(file) })),
+    ]);
   }
 
   function removeNew(index: number) {
@@ -200,12 +212,16 @@ export default function TripForm({
           📷 Ajouter des photos ({kept.length + files.length}/{MAX_PHOTOS})
           <input
             type="file"
-            accept="image/*"
+            accept={MEDIA_ACCEPT}
             multiple
             onChange={handleFiles}
             className="sr-only"
           />
         </label>
+        <p className="font-type text-[10px] text-kraft/80">
+          Photos, Live Photos et vidéos : tout est converti en photo fixe.
+        </p>
+        {notice && <p className="font-type text-xs text-[#e8806a]">{notice}</p>}
         {(kept.length > 0 || files.length > 0) && (
           <div className="grid grid-cols-4 gap-2">
             {kept.map((p) => (
@@ -223,7 +239,19 @@ export default function TripForm({
             ))}
             {files.map((f, i) => (
               <div key={f.url} className="relative bg-[#fffdf6] p-1 pb-2 shadow">
-                <img src={f.url} alt="" className="aspect-square w-full object-cover" />
+                <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-ink/10 text-2xl">
+                  <span aria-hidden="true">{isVideo(f.file) ? "🎞️" : "📷"}</span>
+                  {!isVideo(f.file) && (
+                    <img
+                      src={f.url}
+                      alt=""
+                      className="absolute inset-0 h-full w-full object-cover"
+                      onError={(ev) => {
+                        ev.currentTarget.style.display = "none";
+                      }}
+                    />
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => removeNew(i)}

@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as maplibregl from "maplibre-gl";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import { deleteMemory, deleteTrip } from "@/app/actions";
+import { deleteMemory, deleteTrip, moveMemory, moveTripPoints } from "@/app/actions";
 import { createClient } from "@/lib/supabase/client";
 import MemoryForm from "@/components/MemoryForm";
 import TripForm from "@/components/TripForm";
@@ -24,6 +24,7 @@ import type { LngLat, Track, Trip, TripMode } from "@/lib/trips";
 import type { Memory } from "@/lib/types";
 
 type PresencePayload = { user_id: string; name: string; lat: number; lng: number };
+type Tool = "memory" | "trip" | "edit";
 type Pin = { marker: maplibregl.Marker; popup: maplibregl.Popup; sig: string };
 type Vehicle = {
   marker: maplibregl.Marker;
@@ -124,14 +125,14 @@ export default function MemoryMap({
   const channelRef = useRef<RealtimeChannel | null>(null);
   const watchRef = useRef<number | null>(null);
   const lastSentRef = useRef(0);
-  const toolRef = useRef<"memory" | "trip">("memory");
+  const toolRef = useRef<Tool>("memory");
   const selectItemRef = useRef<(i: number) => void>(() => {});
   const playFromRef = useRef(0);
   const searchMarkerRef = useRef<maplibregl.Marker | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
   const [bearing, setBearing] = useState(0);
-  const [tool, setTool] = useState<"memory" | "trip">("memory");
+  const [tool, setTool] = useState<Tool>("memory");
   const [tripPoints, setTripPoints] = useState<LngLat[]>([]);
   const [tripMode, setTripMode] = useState<TripMode>("train");
   const [cursor, setCursor] = useState<number | null>(null);
@@ -146,6 +147,8 @@ export default function MemoryMap({
   const [geoError, setGeoError] = useState<string | null>(null);
   const [liveCount, setLiveCount] = useState(0);
   const [deleting, setDeleting] = useState(false);
+  const [editNote, setEditNote] = useState<string | null>(null);
+  const [skyOpen, setSkyOpen] = useState(false);
 
   const selected = memories.find((m) => m.id === selectedId) ?? null;
   const selectedTrip = trips.find((t) => t.id === selectedTripId) ?? null;
@@ -304,6 +307,7 @@ export default function MemoryMap({
     const onClick = (e: maplibregl.MapMouseEvent) => {
       searchMarkerRef.current?.remove();
       searchMarkerRef.current = null;
+      if (tool === "edit") return;
       if (tool === "trip") {
         setTripPoints((p) =>
           p.length >= 12 ? p : [...p, [round5(e.lngLat.lng), round5(e.lngLat.lat)]]
@@ -389,6 +393,7 @@ export default function MemoryMap({
       el.addEventListener("click", (ev) => {
         ev.stopPropagation(); // évite d'ouvrir le formulaire de création
         popup.remove();
+        if (toolRef.current === "edit") return;
         if (toolRef.current === "trip") {
           // en mode trajet, une punaise sert de point de passage
           setTripPoints((p) => (p.length >= 12 ? p : [...p, [mem.lng, mem.lat]]));
@@ -404,9 +409,95 @@ export default function MemoryMap({
       const marker = new maplibregl.Marker({ element: el, anchor: "bottom" })
         .setLngLat([mem.lng, mem.lat])
         .addTo(map);
+
+      // Mode édition : le drapeau déplacé est enregistré aussitôt
+      marker.on("dragend", async () => {
+        if (toolRef.current !== "edit") return;
+        const { lng, lat } = marker.getLngLat();
+        setEditNote("Enregistrement…");
+        const result = await moveMemory(
+          mem.id,
+          Math.round(lat * 1e6) / 1e6,
+          Math.round(lng * 1e6) / 1e6
+        );
+        setEditNote(result.error ?? "Position enregistrée ✓");
+        router.refresh();
+      });
+
       pins.set(mem.id, { marker, popup, sig });
     }
   }, [visibleMemories]);
+
+  // Mode édition : les drapeaux de la carte deviennent déplaçables
+  useEffect(() => {
+    pinsRef.current.forEach((p) => {
+      p.marker.setDraggable(tool === "edit");
+      p.marker.getElement().style.cursor = tool === "edit" ? "grab" : "pointer";
+    });
+  }, [tool, visibleMemories]);
+
+  // Mode édition : les points des trajets deviennent déplaçables
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || tool !== "edit") return;
+
+    const preview = (coords: LngLat[], color: string) =>
+      (map.getSource("trip-draft") as maplibregl.GeoJSONSource | undefined)?.setData(
+        fc(
+          coords.length >= 2
+            ? [
+                {
+                  type: "Feature",
+                  properties: { color },
+                  geometry: { type: "LineString", coordinates: smoothPath(coords) },
+                },
+              ]
+            : []
+        )
+      );
+
+    const all: maplibregl.Marker[] = [];
+    for (const t of trips) {
+      const color = TRIP_MODES[t.mode].color;
+      const handles: maplibregl.Marker[] = [];
+      const current = (): LngLat[] =>
+        handles.map((h) => {
+          const c = h.getLngLat();
+          return [round5(c.lng), round5(c.lat)];
+        });
+
+      t.points.forEach((pt, i) => {
+        const el = document.createElement("div");
+        el.className =
+          "flex h-7 w-7 cursor-grab items-center justify-center rounded-full border-2 border-white font-type text-[11px] text-white shadow-lg";
+        el.style.background = color;
+        el.textContent = String(i + 1);
+        el.addEventListener("click", (ev) => ev.stopPropagation());
+
+        const marker = new maplibregl.Marker({ element: el, draggable: true })
+          .setLngLat(pt)
+          .addTo(map);
+        marker.on("drag", () => preview(current(), color));
+        marker.on("dragend", async () => {
+          preview([], color);
+          setEditNote("Enregistrement…");
+          const result = await moveTripPoints(t.id, current());
+          setEditNote(result.error ?? "Trajet enregistré ✓");
+          router.refresh();
+        });
+        handles.push(marker);
+      });
+      all.push(...handles);
+    }
+    return () => all.forEach((m) => m.remove());
+  }, [tool, trips]);
+
+  // Le message du mode édition disparaît tout seul
+  useEffect(() => {
+    if (!editNote || editNote === "Enregistrement…") return;
+    const timer = setTimeout(() => setEditNote(null), 3500);
+    return () => clearTimeout(timer);
+  }, [editNote]);
 
   // 4. Punaise provisoire pendant la création d'un souvenir
   useEffect(() => {
@@ -778,8 +869,9 @@ export default function MemoryMap({
     setEditingId(null);
   }
 
-  function switchTool(next: "memory" | "trip") {
+  function switchTool(next: Tool) {
     setTool(next);
+    setEditNote(null);
     setEditingTripId(null);
     setTripPoints([]);
     setDraft(null);
@@ -855,14 +947,14 @@ export default function MemoryMap({
   }
 
   const panelClass =
-    "absolute inset-x-0 bottom-0 z-10 max-h-[80%] overflow-y-auto rounded-t-2xl border-2 border-dashed border-kraft/60 bg-leather/95 p-5 text-paper shadow-2xl ring-4 ring-leather/40 backdrop-blur sm:inset-y-3 sm:left-auto sm:right-3 sm:max-h-none sm:w-96 sm:rounded-2xl";
+    "absolute inset-x-0 bottom-0 z-10 max-h-[62%] overflow-y-auto rounded-t-2xl border-2 border-dashed border-kraft/60 bg-leather/95 p-4 sm:p-5 text-paper shadow-2xl ring-4 ring-leather/40 backdrop-blur sm:inset-y-3 sm:left-auto sm:right-3 sm:max-h-none sm:w-96 sm:rounded-2xl";
   const toolClass = (active: boolean) =>
-    `border-2 px-2 py-1 font-type text-[11px] uppercase tracking-widest shadow ${
-      active ? "border-ink bg-ink text-paper" : "border-ink/60 bg-paper/90 text-ink"
+    `flex h-10 w-10 items-center justify-center border-2 text-lg shadow sm:h-auto sm:w-auto sm:px-2 sm:py-1 sm:font-type sm:text-[11px] sm:uppercase sm:tracking-widest ${
+      active ? "border-ink bg-ink text-paper" : "border-ink/60 bg-paper/95 text-ink"
     }`;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2 sm:space-y-3">
       <Timeline
         items={items}
         cursor={cursor}
@@ -884,7 +976,7 @@ export default function MemoryMap({
 
       <div
         ref={frameRef}
-        className="relative h-[calc(100svh-17rem)] min-h-[420px] overflow-hidden rounded-md border-[10px] border-[#fffdf6] shadow-[0_12px_30px_rgba(58,46,40,0.35)] ring-1 ring-ink/30"
+        className="relative h-[calc(100svh-9.5rem)] min-h-[360px] overflow-hidden rounded-md border-4 border-[#fffdf6] shadow-[0_12px_30px_rgba(58,46,40,0.35)] ring-1 ring-ink/30 sm:h-[calc(100svh-17rem)] sm:min-h-[420px] sm:border-[10px]"
       >
         <div
           ref={containerRef}
@@ -895,46 +987,104 @@ export default function MemoryMap({
           }}
         />
 
-        <Birds kind="day" />
-        <Birds kind="night" />
-        <Sky mapRef={mapRef} frameRef={frameRef} mapReady={mapReady} />
+        {/* Oiseaux : seulement sur grand écran, pour ne pas encombrer le téléphone */}
+        <div className="hidden sm:contents">
+          <Birds kind="day" />
+          <Birds kind="night" />
+        </div>
+        <Sky mapRef={mapRef} frameRef={frameRef} mapReady={mapReady} mobileOpen={skyOpen} />
         <MapOpening title={title} />
 
         {/* Recherche */}
-        <div className="absolute left-[12.5rem] right-14 top-3 z-20 sm:left-1/2 sm:right-auto sm:w-96 sm:-translate-x-1/2">
+        <div className="absolute left-2 right-12 top-2 z-20 sm:left-1/2 sm:right-auto sm:top-3 sm:w-96 sm:-translate-x-1/2">
           <MapSearch memories={memories} onPickMemory={focusMemory} onPickPlace={focusPlace} />
         </div>
 
-        {/* Tampon : compteur */}
-        <div className="absolute left-3 top-3 z-10 -rotate-3 border-2 border-stamp bg-paper/85 px-3 py-1 font-type text-xs uppercase tracking-widest text-stamp">
+        {/* Tampon : compteur (grand écran) */}
+        <div className="absolute left-3 top-3 z-10 hidden -rotate-3 border-2 border-stamp bg-paper/85 px-3 py-1 font-type text-xs uppercase tracking-widest text-stamp sm:block">
           {cursor === null
             ? `${memories.length} souvenir${memories.length > 1 ? "s" : ""}`
             : `${visibleMemories.length}/${memories.length} souvenirs`}
           {liveCount > 0 && ` · ${liveCount} en direct`}
         </div>
 
-        {/* Outils */}
-        <div className="absolute left-3 top-14 z-10 flex flex-col items-start gap-1">
-          <button type="button" onClick={() => switchTool("memory")} className={toolClass(tool === "memory")}>
-            📍 Souvenir
+        {/* Outils : icônes seules sur téléphone */}
+        <div className="absolute left-2 top-14 z-10 flex flex-col items-start gap-1.5 sm:left-3 sm:gap-1">
+          <button
+            type="button"
+            onClick={() => switchTool("memory")}
+            aria-label="Souvenirs"
+            className={toolClass(tool === "memory")}
+          >
+            <span className="sm:hidden">📍</span>
+            <span className="hidden sm:inline">📍 Souvenir</span>
           </button>
-          <button type="button" onClick={() => switchTool("trip")} className={toolClass(tool === "trip")}>
-            🛤 Trajet
+          <button
+            type="button"
+            onClick={() => switchTool("trip")}
+            aria-label="Trajets"
+            className={toolClass(tool === "trip")}
+          >
+            <span className="sm:hidden">🛤</span>
+            <span className="hidden sm:inline">🛤 Trajet</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => switchTool("edit")}
+            aria-label="Mode édition"
+            className={toolClass(tool === "edit")}
+          >
+            <span className="sm:hidden">✏️</span>
+            <span className="hidden sm:inline">✏️ Édition</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSkyOpen((o) => !o)}
+            aria-label="Heure de la journée"
+            className={`${toolClass(skyOpen)} sm:hidden`}
+          >
+            ☀️
           </button>
         </div>
 
+        {/* Mode édition : consignes et état de l'enregistrement */}
+        {tool === "edit" && (
+          <div className="absolute left-14 right-2 top-14 z-10 border-2 border-ink bg-paper/95 px-3 py-2 font-type text-xs text-ink shadow sm:left-1/2 sm:right-auto sm:w-[30rem] sm:-translate-x-1/2">
+            <p className="font-hand text-xl leading-tight">✏️ Mode édition</p>
+            <p>
+              Glisse un drapeau ou un point numéroté pour le déplacer : l'enregistrement est
+              automatique. Tous les membres de la carte peuvent modifier les souvenirs et les
+              trajets.
+            </p>
+            {editNote && <p className="mt-1 text-stamp">{editNote}</p>}
+            <button
+              type="button"
+              onClick={() => switchTool("memory")}
+              className="mt-2 border-2 border-ink bg-ink px-3 py-1.5 uppercase tracking-widest text-paper"
+            >
+              Terminer
+            </button>
+          </div>
+        )}
+
         {/* Partage de position */}
-        <div className="absolute bottom-8 left-3 z-[6] flex max-w-[16rem] flex-col items-start gap-2">
+        <div className="absolute bottom-2 left-2 z-[6] flex flex-col-reverse items-start gap-2 sm:bottom-8 sm:left-3">
           <button
             type="button"
             onClick={sharing ? stopSharing : startSharing}
-            className={`border-2 px-3 py-2 font-type text-xs uppercase tracking-widest shadow ${
-              sharing ? "border-stamp bg-stamp text-paper" : "border-ink/70 bg-paper text-ink"
+            aria-label={sharing ? "Arrêter de partager ma position" : "Partager ma position"}
+            className={`flex h-10 w-10 items-center justify-center border-2 text-lg shadow sm:h-auto sm:w-auto sm:px-3 sm:py-2 sm:font-type sm:text-xs sm:uppercase sm:tracking-widest ${
+              sharing ? "border-stamp bg-stamp text-paper" : "border-ink/70 bg-paper/95 text-ink"
             }`}
           >
-            {sharing ? "📍 Position partagée · arrêter" : "📍 Partager ma position"}
+            <span className="sm:hidden">{sharing ? "📡" : "🧭"}</span>
+            <span className="hidden sm:inline">
+              {sharing ? "📍 Position partagée · arrêter" : "📍 Partager ma position"}
+            </span>
           </button>
-          {geoError && <p className="bg-paper p-2 font-type text-xs text-stamp shadow">{geoError}</p>}
+          {geoError && (
+            <p className="max-w-[14rem] bg-paper p-2 font-type text-xs text-stamp shadow">{geoError}</p>
+          )}
         </div>
 
         <CompassRose
@@ -1031,17 +1181,15 @@ export default function MemoryMap({
                   {selectedTrip.description}
                 </p>
               )}
-              {(selectedTrip.author_id === currentUser.id || isOwner) && (
-                <div className="flex gap-2 pt-2">
-                  {selectedTrip.author_id === currentUser.id && (
-                    <button
-                      type="button"
-                      onClick={() => startEditTrip(selectedTrip)}
-                      className="flex-1 rounded-md border border-kraft/70 py-2 font-type text-xs uppercase tracking-widest text-kraft hover:bg-kraft hover:text-leather"
-                    >
-                      ✏️ Modifier
-                    </button>
-                  )}
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => startEditTrip(selectedTrip)}
+                  className="flex-1 rounded-md border border-kraft/70 py-2 font-type text-xs uppercase tracking-widest text-kraft hover:bg-kraft hover:text-leather"
+                >
+                  ✏️ Modifier
+                </button>
+                {(selectedTrip.author_id === currentUser.id || isOwner) && (
                   <button
                     type="button"
                     onClick={() => handleDeleteTrip(selectedTrip)}
@@ -1050,8 +1198,8 @@ export default function MemoryMap({
                   >
                     {deleting ? "Suppression…" : "🗑 Arracher"}
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -1124,17 +1272,15 @@ export default function MemoryMap({
                   </p>
                 )}
 
-                {(isAuthor || isOwner) && (
-                  <div className="flex gap-2 pt-2">
-                    {isAuthor && (
-                      <button
-                        type="button"
-                        onClick={() => setEditingId(selected.id)}
-                        className="flex-1 rounded-md border border-kraft/70 py-2 font-type text-xs uppercase tracking-widest text-kraft hover:bg-kraft hover:text-leather"
-                      >
-                        ✏️ Modifier
-                      </button>
-                    )}
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingId(selected.id)}
+                    className="flex-1 rounded-md border border-kraft/70 py-2 font-type text-xs uppercase tracking-widest text-kraft hover:bg-kraft hover:text-leather"
+                  >
+                    ✏️ Modifier
+                  </button>
+                  {(isAuthor || isOwner) && (
                     <button
                       type="button"
                       onClick={() => handleDelete(selected)}
@@ -1143,8 +1289,8 @@ export default function MemoryMap({
                     >
                       {deleting ? "Suppression…" : "🗑 Arracher"}
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             )}
           </div>

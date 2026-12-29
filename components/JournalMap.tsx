@@ -61,19 +61,7 @@ export default function JournalMap({
     });
 
     map.on("load", () => {
-      map.addSource("journal-path", { type: "geojson", data: fc([]) });
       map.addSource("journal-dots", { type: "geojson", data: fc([]) });
-      map.addLayer({
-        id: "journal-path",
-        type: "line",
-        source: "journal-path",
-        paint: {
-          "line-color": "#b5452f",
-          "line-width": 2,
-          "line-opacity": 0.6,
-          "line-dasharray": [2, 2],
-        },
-      });
       map.addLayer({
         id: "journal-dots",
         type: "circle",
@@ -107,7 +95,7 @@ export default function JournalMap({
     };
   }, []);
 
-  // Tous les souvenirs : points + fil pointillé dans l'ordre du temps
+  // Tous les souvenirs : un point par souvenir
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
@@ -119,22 +107,6 @@ export default function JournalMap({
           properties: { id: m.id, color: m.marker_color },
           geometry: { type: "Point", coordinates: [m.lng, m.lat] },
         }))
-      )
-    );
-    (map.getSource("journal-path") as maplibregl.GeoJSONSource | undefined)?.setData(
-      fc(
-        memories.length > 1
-          ? [
-              {
-                type: "Feature",
-                properties: {},
-                geometry: {
-                  type: "LineString",
-                  coordinates: memories.map((m) => [m.lng, m.lat]),
-                },
-              },
-            ]
-          : []
       )
     );
   }, [ready, memories]);

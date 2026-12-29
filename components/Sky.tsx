@@ -12,10 +12,12 @@ export default function Sky({
   mapRef,
   frameRef,
   mapReady,
+  mobileOpen,
 }: {
   mapRef: React.RefObject<maplibregl.Map | null>;
   frameRef: React.RefObject<HTMLDivElement | null>;
   mapReady: boolean;
+  mobileOpen: boolean;
 }) {
   const tintRef = useRef<HTMLDivElement | null>(null);
   const modeRef = useRef<Mode>("real");
@@ -116,7 +118,11 @@ export default function Sky({
     }`;
 
   return (
-    <div className="absolute left-3 top-[8.25rem] z-10 flex items-center gap-2 border-2 border-ink/60 bg-paper/90 px-2 py-1 font-type text-[11px] text-ink shadow">
+    <div
+      className={`absolute left-14 top-14 z-10 items-center gap-2 border-2 border-ink/60 bg-paper/95 px-2 py-1.5 font-type text-[11px] text-ink shadow sm:left-3 sm:top-[10.25rem] sm:flex sm:bg-paper/90 sm:py-1 ${
+        mobileOpen ? "flex" : "hidden"
+      }`}
+    >
       <span className="text-base leading-none">{clock.icon}</span>
       <input
         type="range"

@@ -33,7 +33,8 @@ export async function uploadPhotos(
       const { key } = (await res.json()) as { key: string };
 
       rows.push({ [column]: ownerId, storage_path: key, position: startPosition + i });
-    } catch {
+    } catch (e) {
+      console.error("Photo non envoyée :", files[i].name, e);
       failed++;
     }
   }

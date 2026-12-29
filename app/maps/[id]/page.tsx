@@ -143,12 +143,12 @@ export default async function MapPage({
     : { data: [] };
 
   return (
-    <main className="mx-auto w-full max-w-7xl space-y-8 p-6">
-      <header className="space-y-1">
+    <main className="mx-auto w-full max-w-7xl space-y-4 p-2 sm:space-y-8 sm:p-6">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:block sm:space-y-1">
         <Link href="/" className="text-sm text-neutral-600 underline">
           ← Mes cartes
         </Link>
-        <h1 className="text-5xl">{map.name}</h1>
+        <h1 className="text-3xl sm:text-5xl">{map.name}</h1>
         <Link
           href={`/maps/${id}/journal`}
           className="inline-block border-2 border-ink/70 bg-paper px-3 py-1 font-type text-xs uppercase tracking-widest text-ink shadow hover:bg-ink hover:text-paper"

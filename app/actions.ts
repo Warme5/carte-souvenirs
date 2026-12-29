@@ -148,7 +148,7 @@ export async function updateMemory(
 
   if (error) return { error: error.message };
   if (!updated || updated.length === 0) {
-    return { error: "Tu ne peux modifier que tes propres souvenirs." };
+    return { error: "Tu n'as pas le droit de modifier ce souvenir." };
   }
 
   if (removedIds.length > 0) {
@@ -292,7 +292,7 @@ export async function updateTrip(
 
   if (error) return { error: error.message };
   if (!updated || updated.length === 0) {
-    return { error: "Tu ne peux modifier que tes propres trajets." };
+    return { error: "Tu n'as pas le droit de modifier ce trajet." };
   }
 
   if (removedIds.length > 0) {
@@ -344,6 +344,70 @@ export async function deleteTrip(tripId: string): Promise<{ error?: string }> {
   );
   if (paths.length > 0) {
     await deleteKeys(paths);
+  }
+  return {};
+}
+
+// Mode édition : déplacer un souvenir (tous les membres de la carte peuvent le faire,
+// la base de données le vérifie)
+export async function moveMemory(
+  memoryId: string,
+  lat: number,
+  lng: number
+): Promise<{ error?: string }> {
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    Math.abs(lat) > 90 ||
+    Math.abs(lng) > 180
+  ) {
+    return { error: "Position invalide." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+
+  const { data: updated, error } = await supabase
+    .from("memories")
+    .update({ lat, lng })
+    .eq("id", memoryId)
+    .select("id");
+
+  if (error) return { error: error.message };
+  if (!updated || updated.length === 0) {
+    return { error: "Tu n'as pas le droit de déplacer ce souvenir." };
+  }
+  return {};
+}
+
+// Mode édition : déplacer les points d'un trajet
+export async function moveTripPoints(
+  tripId: string,
+  points: [number, number][]
+): Promise<{ error?: string }> {
+  const clean = cleanPoints(points);
+  if (clean.length < 2 || clean.length !== points.length) {
+    return { error: "Le tracé doit contenir entre 2 et 12 points valides." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) redirect("/login");
+
+  const { data: updated, error } = await supabase
+    .from("trips")
+    .update({ points: clean })
+    .eq("id", tripId)
+    .select("id");
+
+  if (error) return { error: error.message };
+  if (!updated || updated.length === 0) {
+    return { error: "Tu n'as pas le droit de modifier ce trajet." };
   }
   return {};
 }

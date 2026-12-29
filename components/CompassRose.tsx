@@ -13,7 +13,7 @@ export default function CompassRose({
       onClick={onReset}
       title="Remettre le nord en haut"
       aria-label="Rose des vents : remettre le nord en haut"
-      className="absolute bottom-10 right-3 z-[6] h-20 w-20 rounded-full bg-paper/85 shadow-lg ring-1 ring-ink/30"
+      className="absolute bottom-8 right-2 z-[6] h-14 w-14 rounded-full bg-paper/85 shadow-lg ring-1 ring-ink/30 sm:bottom-10 sm:right-3 sm:h-20 sm:w-20"
     >
       <svg
         viewBox="-56 -56 112 112"
